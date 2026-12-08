@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Where? · Rutherford Ecology</title>
+<meta name="description" content="Farm maps for printing: property boundaries over aerial photos, with paddock lines you draw and edit, exported at the full detail of the imagery.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@300;400;500;600;700&display=swap">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="https://unpkg.com/@geoman-io/leaflet-geoman-free@2.17.0/dist/leaflet-geoman.css">
+<link rel="stylesheet" href="style.css?v=0.1.1">
+</head>
+<body>
+<header>
+  <div class="header-brand"><h1><strong>Where?</strong></h1><span class="ver" id="ver"></span></div>
+  <div class="header-right"><button class="about-btn" id="aboutBtn" type="button">About</button></div>
+</header>
+
+<div class="layout">
+  <aside class="sidebar">
+    <div class="sidebar-section">
+      <div class="section-label">1 · Page</div>
+      <div class="row">
+        <div class="field" style="flex:1"><label>Paper</label>
+          <select id="paper"><option>A5</option><option>A4</option><option selected>A3</option><option>A2</option><option>A1</option><option value="custom">Custom</option></select></div>
+        <div class="field" style="flex:1"><label>Orientation</label>
+          <select id="orient"><option value="p">Portrait</option><option value="l">Landscape</option></select></div>
+      </div>
+      <div class="row" id="customRow" hidden>
+        <div class="field" style="flex:1"><label>Width mm</label><input type="number" id="customW" min="50" max="2000" value="400"></div>
+        <div class="field" style="flex:1"><label>Height mm</label><input type="number" id="customH" min="50" max="2000" value="300"></div>
+      </div>
+      <div class="field"><label>Margin</label>
+        <select id="margin">
+          <option value="0">None: photo to the edge (print shop, trimmed)</option>
+          <option value="8" selected>8 mm white border (home or office printer)</option>
+          <option value="15">15 mm white border (for framing)</option>
+        </select>
+      </div>
+      <div class="field-hint" style="margin-top:0">The print area is the white dashed box on the map. Drag its middle handle to move it and its corners to resize it; it keeps the page's shape.</div>
+      <div class="row">
+        <button class="dl-btn" id="frameView" type="button">Fit to the view</button>
+        <button class="dl-btn" id="frameFit" type="button">Fit to the boundary</button>
+      </div>
+    </div>
+
+    <div class="sidebar-section">
+      <div class="section-label">2 · Inputs</div>
+      <label class="drop" id="drop">
+        <input type="file" id="fileIn" multiple accept=".kml,.kmz,.geojson,.json,.gpx">
+        <strong>Add a boundary or layer</strong><br>KML, KMZ, GeoJSON or GPX: drop here or click. inferrd.'s area exports load the same way.
+      </label>
+      <div id="inputList"></div>
+      <div class="row" style="margin-top:8px">
+        <button class="dl-btn" id="parcelBtn" type="button">Load property boundaries for the print area</button>
+      </div>
+      <div class="status-bar" id="inStatus"></div>
+    </div>
+
+    <div class="sidebar-section">
+      <div class="section-label">3 · Paddock lines</div>
+      <div class="tools">
+        <button class="tool" id="drawBtn" type="button" title="Draw lines (L)">✎ Draw lines</button>
+        <button class="tool" id="labelBtn" type="button" title="Add a label (T)">T Add label</button>
+      </div>
+      <div class="field-hint">Click to put down each corner; click the last corner again, or press Enter, to finish a line. Backspace takes the last corner off, Esc stops. Corners snap to boundaries and to other lines.</div>
+      <div class="field">
+        <label id="styleFor">Style for new lines</label>
+        <select id="paletteSel" title="Colour range" style="margin-bottom:6px"></select>
+        <div class="swatches" id="swatches"></div>
+        <div class="row">
+          <select id="weightSel" title="Line width">
+            <option value="2">Thin</option><option value="3" selected>Medium</option><option value="5">Thick</option><option value="8">Very thick</option>
+          </select>
+          <select id="dashSel" title="Line style">
+            <option value="">Solid</option><option value="dash">Dashed</option><option value="dot">Dotted</option>
+          </select>
+        </div>
+        <div class="row opa"><span>Opacity</span><input type="range" id="opaSel" min="0.15" max="1" step="0.05" value="1"><b id="opaVal">100%</b></div>
+      </div>
+      <div id="selBox" hidden>
+        <div class="field-hint" style="margin:0 0 6px">Selected line: drag a corner to move it, drag a faint middle point to add a corner, right-click a corner to take it off.</div>
+        <div class="row"><button class="dl-btn" id="delSel" type="button">Delete line</button><button class="dl-btn" id="unsel" type="button">Done</button></div>
+      </div>
+      <div id="totals"></div>
+      <div id="labelList"></div>
+    </div>
+
+    <div class="sidebar-section">
+      <div class="section-label">4 · Title box</div>
+      <div class="field"><label>Title</label><input type="text" id="title" placeholder="e.g. Smith farm"></div>
+      <div class="field"><label>Subtitle</label><input type="text" id="subtitle" placeholder="e.g. 123 Back Road, Tolaga Bay"></div>
+      <div class="row checks">
+        <label><input type="checkbox" id="showBox" checked> Show the box</label>
+        <label><input type="checkbox" id="showDate" checked> Date</label>
+      </div>
+      <div class="field-hint">On the map, drag the box to move it and drag its corner to resize it. It holds the title, the legend (lines you've named in step 3, and the boundaries), a scale bar and a north arrow, and prints where you put it.</div>
+    </div>
+
+    <div class="sidebar-section">
+      <div class="section-label">5 · Export</div>
+      <div class="field"><label>Detail</label>
+        <select id="detail">
+          <option value="max" selected>Full detail of the photos (up to 600 dpi)</option>
+          <option value="300">300 dpi</option><option value="200">200 dpi</option><option value="150">150 dpi (quick)</option>
+        </select>
+      </div>
+      <div class="printinfo" id="printInfo"></div>
+      <div class="row">
+        <button class="run-btn" id="pdfBtn" type="button">Export PDF</button>
+        <button class="run-btn alt" id="pngBtn" type="button">PNG</button>
+      </div>
+      <div class="field-hint">The PDF is one page at the paper size, set to print at actual size. Print it at 100% ("Actual size"), not "Fit to page".</div>
+      <div class="status-bar" id="outStatus"></div>
+    </div>
+
+    <div class="sidebar-section">
+      <div class="section-label">6 · Save</div>
+      <div class="row">
+        <button class="dl-btn" id="saveProj" type="button">Save project</button>
+        <label class="dl-btn filebtn">Open project<input type="file" id="openProj" accept=".json"></label>
+        <button class="dl-btn" id="clearAll" type="button">New</button>
+      </div>
+      <div class="row" style="margin-top:6px">
+        <button class="dl-btn" id="expGeo" type="button">Lines GeoJSON</button>
+        <button class="dl-btn" id="expKml" type="button">Lines KML</button>
+      </div>
+      <div class="field-hint">The map saves itself in this browser as you go. Save project keeps a file you can open anywhere.</div>
+    </div>
+
+    <div class="sidebar-section">
+      <div class="section-label">Keys</div>
+      <div class="field"><label>LINZ Basemaps key (aerial photos)</label><input type="password" id="keyBasemaps" placeholder="paste key" autocomplete="off"></div>
+      <div class="field"><label>LINZ Data Service key (boundaries)</label><input type="password" id="keyLds" placeholder="paste key" autocomplete="off"></div>
+      <div class="field-hint">Both are free from LINZ (<a href="https://basemaps.linz.govt.nz/" target="_blank" rel="noopener">Basemaps</a>, <a href="https://data.linz.govt.nz/my/api/" target="_blank" rel="noopener">Data Service</a>). They stay in this browser and are never saved in a project file. Without a Basemaps key the aerial photos come from Esri.</div>
+    </div>
+
+    <div class="sidebar-section" id="cacheSec">
+      <div class="section-label">Cache folder</div>
+      <div class="field-hint" style="margin-top:0" id="cacheState"></div>
+      <div class="row">
+        <button class="dl-btn" id="cacheChooseBtn" type="button">Choose folder…</button>
+        <button class="dl-btn" id="cacheAllowBtn" type="button" hidden>Allow</button>
+        <button class="dl-btn" id="cacheRetryBtn" type="button" hidden>Try again</button>
+        <button class="dl-btn" id="cacheForgetBtn" type="button" hidden>Stop using it</button>
+      </div>
+      <div class="field-hint">Pick the same folder as inferrd.'s cache and the two share it: aerial photo tiles either app has downloaded are read from there, and what Where? downloads (photos and boundaries) is kept there. Saves time on repeat exports and works offline for kept areas. Chrome or Edge.</div>
+      <div class="field-hint" id="cacheSession"></div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <div id="map"></div>
+    <div class="lpanel" id="lpanel">
+      <div class="lpanel-head"><button class="lpanel-fold" id="lpFold" type="button" title="Fold">›</button><strong>Layers</strong></div>
+      <div class="lpanel-body" id="lpBody"></div>
+    </div>
+    <div class="progress" id="progress" hidden><div class="bar"><i id="progBar"></i></div><span id="progText"></span></div>
+  </main>
+</div>
+
+<dialog id="about">
+  <h2>Where?</h2>
+  <p>Farm maps for printing. Property boundaries from the LINZ Data Service (NZ Primary Parcels) over LINZ or Esri aerial photos, with paddock lines and labels you draw and edit.</p>
+  <p><strong>Page</strong> comes first. The print area on the map always has the page's shape, so what's inside the dashed box is what prints.</p>
+  <p><strong>Paddock lines</strong> are straight-sided lines in the colour, width, style and opacity you pick. They snap to the property boundaries and to each other. Click a line to restyle it or move its corners. The totals add up the length of each style, so fences can be measured.</p>
+  <p><strong>Export</strong> draws the print area onto the page. <em>Full detail</em> uses the finest zoom of the photos at that spot, up to 600 dpi and the largest image a browser can make. Line widths and lettering are sized for the paper, not the screen.</p>
+  <p>Inputs and outputs are on the left, layers on the right, as in occurd. and inferrd. Anything inferrd. exports as KML or GeoJSON can be added as a layer.</p>
+  <p class="note">Aerial photos: LINZ Basemaps (CC BY 4.0) or Esri World Imagery (Esri, Maxar, Earthstar Geographics). Property boundaries: LINZ NZ Primary Parcels (CC BY 4.0). Boundaries are cadastral parcels, not surveyed fence lines.</p>
+  <form method="dialog"><button class="dl-btn">Close</button></form>
+</dialog>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/@geoman-io/leaflet-geoman-free@2.17.0/dist/leaflet-geoman.min.js"></script>
+<script src="https://unpkg.com/@tmcw/togeojson@5.8.1/dist/togeojson.umd.js"></script>
+<script src="https://unpkg.com/jszip@3.10.1/dist/jszip.min.js"></script>
+<script src="https://unpkg.com/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+<script src="cache.js?v=0.1.1"></script>
+<script src="app.js?v=0.1.1"></script>
+</body>
+</html>
