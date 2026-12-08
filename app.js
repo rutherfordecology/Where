@@ -3,7 +3,7 @@
    map): layers. Everything is kept in this browser (localStorage) as you go;
    keys are kept apart from the project and never written to a project file. */
 'use strict';
-const VERSION = '0.1.1';
+const VERSION = '0.1.2';
 document.getElementById('ver').textContent = 'v' + VERSION;
 
 const $ = (id) => document.getElementById(id);
@@ -221,11 +221,12 @@ function drawBlock(ctx, u, ox, oy, ctxInfo, draw) {
     y += 4.8;
     if (draw) {
       const ly = y - 1.1;
-      ctx.fillStyle = '#6f7d62'; ctx.fillRect(X(pad), Y(ly - 1.7), 12 * u, 3.4 * u);   // pasture-ish backing so white and yellow show
+      // the same thin dark edge as on the map, so pale lines show on the white box
       const lw = Math.min(r.g.weight, 6) * 0.35;
       ctx.save(); ctx.lineCap = 'round'; const d = dashArr(r.g.dash, lw); ctx.setLineDash(d ? d.split(',').map((v) => +v * u) : []);
-      ctx.globalAlpha = r.g.opacity ?? 1; ctx.strokeStyle = r.g.color; ctx.lineWidth = lw * u;
-      ctx.beginPath(); ctx.moveTo(X(pad + 1.2), Y(ly)); ctx.lineTo(X(pad + 10.8), Y(ly)); ctx.stroke(); ctx.restore();
+      ctx.beginPath(); ctx.moveTo(X(pad + 1.2), Y(ly)); ctx.lineTo(X(pad + 10.8), Y(ly));
+      ctx.globalAlpha = 0.55 * (r.g.opacity ?? 1); ctx.strokeStyle = '#000'; ctx.lineWidth = (lw + 0.5) * u; ctx.stroke();
+      ctx.globalAlpha = r.g.opacity ?? 1; ctx.strokeStyle = r.g.color; ctx.lineWidth = lw * u; ctx.stroke(); ctx.restore();
       ctx.fillStyle = '#000'; ctx.fillText(fit(ctx, r.text, (inner - 15) * u), X(pad + 15), Y(y));
     }
   }

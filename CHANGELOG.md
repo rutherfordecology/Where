@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.1.2 — 2026-12-09
+
+- Legend: no box behind each line sample. A thin dark edge, as on the map, keeps pale lines visible on the white title box.
+
 ## v0.1.1 — 2026-12-09
 
 - Line colours come in three ranges, picked above the swatches: Native birds (the default; kererū, hihi, kākā, kākāriki, takahē, tūī, kea), Whenua (earth tones) and Bright (the old high-contrast set). Hover over a swatch for its name.
