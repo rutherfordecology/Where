@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.1.3 — 2026-12-12
+
+- Fixed: big PDFs (A2 and A1 at full detail) came out all black. One image of the whole page was more memory than the browser would give, and it failed without saying so. The PDF is now drawn in strips, each its own image on the page, so it keeps full detail at any size.
+- A PNG is still one image, so it is held to about 90 megapixels; the print information says when a PNG would come out at a lower dpi than the PDF.
+- If the browser runs out of memory for an image, the export now says so instead of saving a blank file.
+
 ## v0.1.2 — 2026-12-09
 
 - Legend: no box behind each line sample. A thin dark edge, as on the map, keeps pale lines visible on the white title box.

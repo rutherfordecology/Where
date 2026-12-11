@@ -3,7 +3,7 @@
    map): layers. Everything is kept in this browser (localStorage) as you go;
    keys are kept apart from the project and never written to a project file. */
 'use strict';
-const VERSION = '0.1.2';
+const VERSION = '0.1.3';
 document.getElementById('ver').textContent = 'v' + VERSION;
 
 const $ = (id) => document.getElementById(id);
@@ -12,7 +12,8 @@ const PAPER_MM = { A5: [148, 210], A4: [210, 297], A3: [297, 420], A2: [420, 594
 // Largest page image to build: Chrome/Edge allow 32767 a side and ~268 Mpx;
 // stay well inside so the JPEG encode doesn't run out of memory. Full detail
 // stops at 600 dpi: no printer shows more.
-const MAX_SIDE = 16384, MAX_AREA = 180e6, MAX_DPI = 600;
+// a PNG is one canvas, so it stays within what browsers reliably give; a PDF is drawn in strips
+const MAX_SIDE = 16384, MAX_AREA = { pdf: 180e6, png: 90e6 }, MAX_DPI = 600;
 // Line colours come in ranges. Native birds is the default: toned down, but
 // light or warm enough to read over pasture and bush with the dark edge
 // every printed line gets.
@@ -658,7 +659,7 @@ function bboxOf(geom) {
 }
 
 /* Work out the output: page and map pixel sizes, tile zoom, dpi. */
-async function plan() {
+async function plan(kind = 'pdf') {
   const fb = L.latLngBounds(P.frame);
   const a = z0(fb.getNorthWest()), b = z0(fb.getSouthEast());
   const w0 = b.x - a.x, h0 = b.y - a.y;                    // print area in pixels at zoom 0
@@ -668,7 +669,7 @@ async function plan() {
   let W = P.detail === 'max' ? Math.min(full, iw / 25.4 * MAX_DPI) : iw / 25.4 * +P.detail;
   // the whole page (with its margin) has to fit the browser's limits
   const pageW = W * pw / iw, pageH = W * pw / iw * ph / pw;
-  const cap = Math.min(1, MAX_SIDE / Math.max(pageW, pageH), Math.sqrt(MAX_AREA / (pageW * pageH)));
+  const cap = Math.min(1, MAX_SIDE / Math.max(pageW, pageH), Math.sqrt(MAX_AREA[kind] / (pageW * pageH)));
   W = Math.floor(W * cap);
   const H = Math.round(W * h0 / w0), dpi = W / (iw / 25.4);
   const z = Math.min(nat.z, Math.max(0, Math.ceil(Math.log2(W / w0) - 1e-9)));
@@ -686,13 +687,14 @@ async function updatePrintInfo() {
   $('pdfBtn').disabled = $('pngBtn').disabled = !P.frame;
   if (!P.frame) { box.innerHTML = 'No print area yet.'; return; }
   box.textContent = 'Working out the detail…';
-  const p = await plan(); if (seq !== infoSeq) return;
+  const p = await plan('pdf'), q = await plan('png'); if (seq !== infoSeq) return;
   const mins = p.tiles / 1200;   // roughly 20 tiles a second
   box.innerHTML = `${pageName()} at about 1:${niceScale(p.scale).toLocaleString()}, ${(p.groundW / 1000).toFixed(2)} km across.<br>` +
     `${p.pageW.toLocaleString()} × ${p.pageH.toLocaleString()} px page, ${Math.round(p.dpi)} dpi; photos at zoom ${p.z}${p.nat.gsd ? ` (${p.nat.gsd} m)` : ''}, ${p.tiles.toLocaleString()} tiles` +
     (mins >= 1 ? `, about ${Math.ceil(mins)} min.` : '.') +
     (p.capped ? `<br><small>The photos hold more detail than this page can show at ${Math.round(p.dpi)} dpi: a bigger sheet would show more of it.</small>` : '') +
     (p.imageDpi < p.dpi - 1 ? `<br><small>The photos run out at about ${Math.round(p.imageDpi)} dpi here; lines and lettering stay sharp at ${Math.round(p.dpi)}.</small>` : '') +
+    (q.dpi < p.dpi - 1 ? `<br><small>A PNG of this page comes out at ${Math.round(q.dpi)} dpi (one image that size is as much as browsers reliably manage); the PDF keeps ${Math.round(p.dpi)}.</small>` : '') +
     `<br><small>${p.nat.source}</small>`;
 }
 $('detail').onchange = () => { P.detail = $('detail').value; updatePrintInfo(); save(); };
@@ -711,35 +713,55 @@ async function fetchTile(z, x, y) {
   return null;
 }
 const fmtTime = (s) => s >= 90 ? Math.round(s / 60) + ' min' : Math.max(1, Math.round(s)) + ' s';
-async function render() {
-  const p = await plan();
-  const cv = document.createElement('canvas'); cv.width = p.pageW; cv.height = p.pageH;
+/* The page is drawn in horizontal strips, each on its own small canvas: one canvas of a whole
+   A2 or A1 page at full detail is more memory than browsers will give, and they fail silently
+   (an all-black image). A PDF takes the strips as separate images; a PNG needs one canvas. */
+const STRIP_AREA = 24e6;
+function strips(p) {
+  const h = Math.max(256, Math.floor(STRIP_AREA / p.pageW)), out = [];
+  for (let y = 0; y < p.pageH; y += h) out.push([y, Math.min(p.pageH, y + h)]);
+  return out;
+}
+function stripTiles(p, y0, y1) {
+  // the tile rows this strip of the page touches
+  const s = p.W / (p.br.x - p.tl.x);
+  const a = Math.max(0, y0 - p.mx), b = Math.min(p.H, y1 - p.mx);
+  const jobs = []; if (b <= a) return jobs;
+  const r0 = Math.floor((p.tl.y + a / s) / 256), r1 = Math.floor((p.tl.y + (b - 1) / s) / 256);
+  for (let ty = r0; ty <= r1; ty++)
+    for (let tx = Math.floor(p.tl.x / 256); tx <= Math.floor(p.br.x / 256); tx++) jobs.push([tx, ty]);
+  return jobs;
+}
+function newCanvas(w, h) {
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
   const ctx = cv.getContext('2d');
   if (!ctx) throw new Error('the browser would not make an image that large');
-  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, p.pageW, p.pageH);
+  return [cv, ctx];
+}
+// a canvas the browser couldn't back with memory reads as fully transparent
+function checkCanvas(ctx) {
+  if (ctx.getImageData(0, 0, 1, 1).data[3] === 0) throw new Error('the browser ran out of memory for an image this size');
+}
+async function drawPage(ctx, p, y0, y1, prog) {
+  ctx.save(); ctx.translate(0, -y0);
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, y0, p.pageW, y1 - y0);
   ctx.save(); ctx.beginPath(); ctx.rect(p.mx, p.mx, p.W, p.H); ctx.clip(); ctx.translate(p.mx, p.mx);
   const s = p.W / (p.br.x - p.tl.x);                        // output px per tile px
   const X = (px) => Math.floor((px - p.tl.x) * s), Y = (py) => Math.floor((py - p.tl.y) * s);
 
   // 1 · aerial photos, 16 tiles at a time
-  const jobs = [];
-  for (let ty = Math.floor(p.tl.y / 256); ty <= Math.floor(p.br.y / 256); ty++)
-    for (let tx = Math.floor(p.tl.x / 256); tx <= Math.floor(p.br.x / 256); tx++) jobs.push([tx, ty]);
-  let done = 0, missing = 0; const t0 = performance.now();
+  const jobs = stripTiles(p, y0, y1);
   ctx.globalAlpha = P.basemapOpacity; ctx.imageSmoothingQuality = 'high';
   const worker = async () => {
     while (jobs.length) {
       const [tx, ty] = jobs.shift();
       const img = await fetchTile(p.z, tx, ty);
-      if (img) { const x0 = X(tx * 256), y0 = Y(ty * 256); ctx.drawImage(img, x0, y0, X((tx + 1) * 256) - x0, Y((ty + 1) * 256) - y0); img.close(); } else missing++;
-      done++;
-      const el = (performance.now() - t0) / 1000, left = done > 20 ? el / done * (p.tiles - done) : null;
-      progress(done / p.tiles * 0.9, `Fetching aerial photos: ${done.toLocaleString()} of ${p.tiles.toLocaleString()} tiles` + (left != null ? `, about ${fmtTime(left)} to go` : ''));
+      if (img) { const x0 = X(tx * 256), ty0 = Y(ty * 256); ctx.drawImage(img, x0, ty0, X((tx + 1) * 256) - x0, Y((ty + 1) * 256) - ty0); img.close(); } else prog.missing++;
+      prog.tick();
     }
   };
   await Promise.all(Array.from({ length: 16 }, worker));
   ctx.globalAlpha = 1;
-  progress(0.92, 'Drawing lines and lettering…');
 
   // 2 · vectors. Widths given in screen px are treated as px at 96 dpi on paper.
   const k = p.dpi / 96;
@@ -782,35 +804,69 @@ async function render() {
   }
   ctx.restore();
   if (p.mx > 0) { ctx.strokeStyle = '#000'; ctx.lineWidth = Math.max(1, p.dpi / 25.4 * 0.25); ctx.strokeRect(p.mx, p.mx, p.W, p.H); }
-  return { cv, missing, p };
+  ctx.restore();
+}
+function progressCounter(total) {
+  const t0 = performance.now();
+  const c = { done: 0, missing: 0, tick() {
+    c.done++;
+    const el = (performance.now() - t0) / 1000, left = c.done > 20 ? el / c.done * (total - c.done) : null;
+    progress(Math.min(c.done / total, 1) * 0.9, `Fetching aerial photos: ${Math.min(c.done, total).toLocaleString()} of ${total.toLocaleString()} tiles` + (left != null && left > 0 ? `, about ${fmtTime(left)} to go` : ''));
+  } };
+  return c;
+}
+// PNG: the whole page on one canvas
+async function renderPng() {
+  const p = await plan('png');
+  const [cv, ctx] = newCanvas(p.pageW, p.pageH);
+  const prog = progressCounter(p.tiles);
+  await drawPage(ctx, p, 0, p.pageH, prog);
+  checkCanvas(ctx);
+  return { cv, missing: prog.missing, p };
+}
+// PDF: strip by strip, each strip saved as a JPEG and placed on the page
+async function renderPdf() {
+  const p = await plan('pdf'), bands = strips(p);
+  const total = bands.reduce((n, [a, b]) => n + stripTiles(p, a, b).length, 0);
+  const prog = progressCounter(total);
+  const doc = new jspdf.jsPDF({ orientation: p.pw > p.ph ? 'landscape' : 'portrait', unit: 'mm', format: [p.pw, p.ph] });
+  const mmPerPx = p.ph / p.pageH;
+  for (const [y0, y1] of bands) {
+    const [cv, ctx] = newCanvas(p.pageW, y1 - y0);
+    await drawPage(ctx, p, y0, y1, prog);
+    checkCanvas(ctx);
+    const blob = await toBlob(cv, 'image/jpeg', 0.92); cv.width = cv.height = 0;
+    if (!blob) throw new Error('the image was too large to save');
+    doc.addImage(new Uint8Array(await blob.arrayBuffer()), 'JPEG', 0, y0 * mmPerPx, p.pw, (y1 - y0) * mmPerPx, undefined, 'NONE');
+  }
+  doc.setProperties({ title: P.title || 'Farm map', subject: pageName(), creator: 'Where? v' + VERSION });
+  try { doc.viewerPreferences({ PrintScaling: 'None' }); } catch (_) {}   // ask viewers to print at actual size
+  return { doc, missing: prog.missing, p };
 }
 const flatRings = (ll) => Array.isArray(ll[0]) ? (ll[0] instanceof L.LatLng ? ll : ll.flatMap(flatRings)) : [ll];
 
 const fileBase = () => (P.title.trim() || 'where-map').replace(/[^\w\- ]+/g, '').replace(/\s+/g, '-').toLowerCase();
 const toBlob = (cv, type, q) => new Promise((res) => cv.toBlob(res, type, q));
 function download(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
-async function makePdf(cv, p) {
-  const blob = await toBlob(cv, 'image/jpeg', 0.92); if (!blob) throw new Error('the image was too large to save');
-  const doc = new jspdf.jsPDF({ orientation: p.pw > p.ph ? 'landscape' : 'portrait', unit: 'mm', format: [p.pw, p.ph] });
-  doc.addImage(new Uint8Array(await blob.arrayBuffer()), 'JPEG', 0, 0, p.pw, p.ph, undefined, 'NONE');
-  doc.setProperties({ title: P.title || 'Farm map', subject: pageName(), creator: 'Where? v' + VERSION });
-  try { doc.viewerPreferences({ PrintScaling: 'None' }); } catch (_) {}   // ask viewers to print at actual size
-  return doc;
-}
 async function exportMap(kind) {
   if (!P.frame) return;
   stopModes(); selectLine(null); selectLabel(null);
   $('pdfBtn').disabled = $('pngBtn').disabled = true; status('outStatus', '');
   try {
     await document.fonts.load("700 20px 'Inter Tight'"); await document.fonts.load("400 20px 'Inter Tight'");
-    const { cv, missing, p } = await render();
-    progress(0.96, 'Saving the file…');
     const tag = '-' + (P.paper === 'custom' ? `${P.customW}x${P.customH}mm` : P.paper.toLowerCase());
+    let missing, p;
     if (kind === 'png') {
-      const blob = await toBlob(cv, 'image/png'); if (!blob) throw new Error('the image was too large to save');
+      const r = await renderPng(); ({ missing, p } = r);
+      progress(0.96, 'Saving the file…');
+      const blob = await toBlob(r.cv, 'image/png'); r.cv.width = r.cv.height = 0;
+      if (!blob) throw new Error('the image was too large to save');
       download(blob, fileBase() + tag + '.png');
-    } else (await makePdf(cv, p)).save(fileBase() + tag + '.pdf');
-    cv.width = cv.height = 0;
+    } else {
+      const r = await renderPdf(); ({ missing, p } = r);
+      progress(0.96, 'Saving the file…');
+      r.doc.save(fileBase() + tag + '.pdf');
+    }
     status('outStatus', `Saved: ${pageName()}, ${Math.round(p.dpi)} dpi.` + (missing ? ` ${missing} tiles didn't come back and are left white: try again.` : '') + ' Print at 100% / actual size.');
   } catch (err) {
     status('outStatus', 'Export failed: ' + (err.message || err) + '. Try a lower dpi or a smaller sheet.', true);
