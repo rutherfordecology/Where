@@ -3,7 +3,7 @@
    map): layers. Everything is kept in this browser (localStorage) as you go;
    keys are kept apart from the project and never written to a project file. */
 'use strict';
-const VERSION = '0.1.3';
+const VERSION = '0.1.4';
 document.getElementById('ver').textContent = 'v' + VERSION;
 
 const $ = (id) => document.getElementById(id);
@@ -29,7 +29,7 @@ const PALETTES = {
     ['#2979ff', 'Blue'], ['#00e5ff', 'Cyan'], ['#76ff03', 'Lime'], ['#000000', 'Black']] }
 };
 const INPUT_COLOURS = ['#c0703a', '#4f7cab', '#d9a93a', '#8a5a7c', '#3f8a86'];
-const BOX_UNITS = 80;   // the title box is laid out 80 units wide, then scaled
+const BOX_UNITS = 80, BOX_MIN_MM = 30;   // the title box is laid out 80 units wide, then scaled
 
 /* ── Map ─────────────────────────────────────────────────────────────── */
 const map = L.map('map', { zoomControl: true, maxZoom: 22, zoomSnap: 0.5 }).setView([-41, 173], 6);
@@ -306,7 +306,8 @@ map.on('move zoom viewreset resize', () => placeBox(live));
     if (!drag) return;
     const dx = (e.clientX - drag.x) / drag.fs[0], dy = (e.clientY - drag.y) / drag.fs[1];
     if (drag.kind === 'move') { P.box.x = drag.box.x + dx; P.box.y = drag.box.y + dy; }
-    else P.box.w = Math.max(0.12, Math.min(0.95, drag.box.w + dx));
+    // the smallest box is 30 mm wide on paper, whatever the sheet (was 12% of the page, 48 mm at A2)
+    else P.box.w = Math.max(Math.min(0.12, BOX_MIN_MM / innerMM()[0]), Math.min(0.95, drag.box.w + dx));
     placeBox();
   });
   tbox.addEventListener('pointerup', () => { if (drag) { drag = null; save(); } });

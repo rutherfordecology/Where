@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.1.4 — 2026-12-12
+
+- The title box can be made smaller on big sheets. Its smallest size was 12% of the page's width (48 mm on A2, 64 mm on A1); it is now 30 mm wide on paper, whatever the sheet.
+
 ## v0.1.3 — 2026-12-12
 
 - Fixed: big PDFs (A2 and A1 at full detail) came out all black. One image of the whole page was more memory than the browser would give, and it failed without saying so. The PDF is now drawn in strips, each its own image on the page, so it keeps full detail at any size.
